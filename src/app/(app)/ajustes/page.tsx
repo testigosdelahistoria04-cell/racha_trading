@@ -9,7 +9,7 @@ import type { CsvExportRow } from "@/lib/csvExport";
 import { getPortfolios, getTradesForPortfolio } from "@/lib/data/workspace";
 import { resolveActivePortfolio } from "@/lib/portfolio/active.server";
 import { getSupabaseProjectHost } from "@/lib/supabase/config";
-import { getServerSession } from "@/lib/supabase/server";
+import { getProxyValidatedSession } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +39,7 @@ const securityItems = [
 ] as const;
 
 export default async function SettingsPage() {
-  const { user } = await getServerSession();
+  const { user } = await getProxyValidatedSession();
   if (!user) redirect("/login");
 
   const email = user.email ?? "Cuenta privada";

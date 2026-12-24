@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   Asset,
@@ -38,7 +39,22 @@ const PORTFOLIO_COLUMNS =
 const ASSET_COLUMNS = "id, simbolo, rr_objetivo, desplazamiento_dia, orden_intradia";
 
 const TRADE_WITH_ASSET_COLUMNS =
-  "id, portfolio_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, imagen_url, created_at, asset:assets(id, simbolo, orden_intradia)";
+  "id, portfolio_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, asset:assets(id, simbolo, orden_intradia)";
+
+/** Columnas mínimas que consume el motor estadístico (sin notas ni etiquetas). */
+const ANALYTICS_TRADE_COLUMNS =
+  "id, portfolio_id, asset_id, fecha_operativa, resultado_r, rr_planificado, created_at";
+
+export type AnalyticsTradeRecord = Pick<
+  Trade,
+  | "id"
+  | "portfolio_id"
+  | "asset_id"
+  | "fecha_operativa"
+  | "resultado_r"
+  | "rr_planificado"
+  | "created_at"
+>;
 
 function toNumber(value: unknown, fallback = 0): number {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -140,8 +156,11 @@ function normalizeAsset(row: Asset): Asset {
   };
 }
 
-/** Cuentas del usuario autenticado (RLS filtra por auth.uid()). */
-export async function getPortfolios(): Promise<QueryResult<Portfolio[]>> {
+/**
+ * Cuentas del usuario autenticado (RLS filtra por auth.uid()).
+ * `cache` deduplica la misma lectura entre layout y página en una petición.
+ */
+export const getPortfolios = cache(async (): Promise<QueryResult<Portfolio[]>> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
@@ -158,10 +177,10 @@ export async function getPortfolios(): Promise<QueryResult<Portfolio[]>> {
   } catch (error) {
     return { data: null, error: mapThrownError("portfolios", error) };
   }
-}
+});
 
 /** Catálogo global y compartido de activos (lectura para authenticated; escritura vía RLS). */
-export async function getAssets(): Promise<QueryResult<Asset[]>> {
+export const getAssets = cache(async (): Promise<QueryResult<Asset[]>> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
@@ -179,10 +198,12 @@ export async function getAssets(): Promise<QueryResult<Asset[]>> {
   } catch (error) {
     return { data: null, error: mapThrownError("assets", error) };
   }
-}
+});
 
 /** Vínculos cuenta ↔ activo de todas las cuentas visibles para el usuario. */
-export async function getPortfolioAssetLinks(): Promise<QueryResult<PortfolioAssetLink[]>> {
+export const getPortfolioAssetLinks = cache(async (): Promise<
+  QueryResult<PortfolioAssetLink[]>
+> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
@@ -210,10 +231,12 @@ export async function getPortfolioAssetLinks(): Promise<QueryResult<PortfolioAss
   } catch (error) {
     return { data: null, error: mapThrownError("portfolio_assets", error) };
   }
-}
+});
 
 /** Operaciones del diario para una cuenta, en orden cronológico ascendente. */
-export async function getTradesForPortfolio(portfolioId: string): Promise<QueryResult<Trade[]>> {
+export const getTradesForPortfolio = cache(async (
+  portfolioId: string,
+): Promise<QueryResult<Trade[]>> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
@@ -232,6 +255,8 @@ export async function getTradesForPortfolio(portfolioId: string): Promise<QueryR
       const asset = trade.asset as TradeAsset | null;
       return {
         ...trade,
+        // La Fase 3 aún no usa capturas: no pedimos la columna para aligerar la respuesta.
+        imagen_url: null,
         resultado_r: toNumber(trade.resultado_r),
         rr_planificado: toNumber(trade.rr_planificado),
         asset: asset
@@ -248,7 +273,42 @@ export async function getTradesForPortfolio(portfolioId: string): Promise<QueryR
   } catch (error) {
     return { data: null, error: mapThrownError("trades", error) };
   }
-}
+});
+
+/**
+ * Lectura ligera para `/analitica`: el motor solo necesita estos siete campos.
+ * Evita traer notas, etiquetas y la relación embebida de activos que esa
+ * página no muestra.
+ */
+export const getAnalyticsTradesForPortfolio = cache(async (
+  portfolioId: string,
+): Promise<QueryResult<AnalyticsTradeRecord[]>> => {
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) return notConfigured();
+
+    const { data, error } = await supabase
+      .from("trades")
+      .select(ANALYTICS_TRADE_COLUMNS)
+      .eq("portfolio_id", portfolioId)
+      .order("fecha_operativa", { ascending: true })
+      .order("created_at", { ascending: true })
+      .returns<AnalyticsTradeRecord[]>();
+
+    if (error) return { data: null, error: mapDatabaseError(error, "trades") };
+
+    return {
+      data: (data ?? []).map((trade) => ({
+        ...trade,
+        resultado_r: toNumber(trade.resultado_r),
+        rr_planificado: toNumber(trade.rr_planificado),
+      })),
+      error: null,
+    };
+  } catch (error) {
+    return { data: null, error: mapThrownError("trades", error) };
+  }
+});
 
 /** Primer error disponible de varias consultas. */
 export function firstError(...results: QueryResult<unknown>[]): WorkspaceError | null {

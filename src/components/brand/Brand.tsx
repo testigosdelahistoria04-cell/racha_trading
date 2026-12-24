@@ -83,7 +83,7 @@ export function BrandLockup({
 
   if (href) {
     return (
-      <Link href={href} aria-label={`${label} — ir al inicio`} className={base}>
+      <Link href={href} prefetch={true} aria-label={`${label} — ir al inicio`} className={base}>
         {content}
       </Link>
     );

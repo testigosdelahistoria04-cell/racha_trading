@@ -1029,7 +1029,7 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
           </div>
         </div>
 
-        <Link href="/" className="btn-ghost shrink-0 px-4">
+        <Link href="/" prefetch={true} className="btn-ghost shrink-0 px-4">
           Volver al panel
         </Link>
       </div>

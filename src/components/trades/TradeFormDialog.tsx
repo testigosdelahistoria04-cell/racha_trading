@@ -387,7 +387,7 @@ export function TradeFormDialog({
                 <p className="mt-1">
                   Crea tu primera cuenta en Cuentas para poder registrar operaciones.
                 </p>
-                <Link href="/cuentas" onClick={onClose} className="btn-ghost mt-4 px-4">
+                <Link href="/cuentas" prefetch={true} onClick={onClose} className="btn-ghost mt-4 px-4">
                   Ir a Cuentas
                 </Link>
               </div>
@@ -398,7 +398,7 @@ export function TradeFormDialog({
                   Edita la cuenta en Cuentas y vincula al menos un activo del catálogo para registrar
                   operaciones.
                 </p>
-                <Link href="/cuentas" onClick={onClose} className="btn-ghost mt-4 px-4">
+                <Link href="/cuentas" prefetch={true} onClick={onClose} className="btn-ghost mt-4 px-4">
                   Gestionar cuentas
                 </Link>
               </div>

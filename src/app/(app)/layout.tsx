@@ -2,20 +2,22 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
 import { getPortfolioAssetLinks, getPortfolios } from "@/lib/data/workspace";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { getServerSession } from "@/lib/supabase/server";
+import { getProxyValidatedSession } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Layout de todas las rutas privadas. El proxy ya filtra, pero aquí se vuelve
- * a validar la sesión contra Supabase Auth antes de renderizar datos.
+ * Layout de todas las rutas privadas. El proxy ya validó y refrescó la sesión
+ * contra Supabase Auth en esta petición; aquí la reutilizamos con getSession()
+ * para evitar un segundo viaje de red. Si no hay sesión, se redirige igualmente.
+ * Las consultas de layout y página se comparten mediante el caché de React.
  */
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
     redirect("/login");
   }
 
-  const { user } = await getServerSession();
+  const { user } = await getProxyValidatedSession();
 
   if (!user) {
     redirect("/login");

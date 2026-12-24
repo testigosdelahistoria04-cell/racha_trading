@@ -30,6 +30,7 @@ export function AccountAssetsCard({ links }: AccountAssetsCardProps) {
 
         <Link
           href="/activos"
+          prefetch={true}
           className="group inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[11px] font-semibold text-mist transition-colors duration-150 hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
         >
           Catálogo

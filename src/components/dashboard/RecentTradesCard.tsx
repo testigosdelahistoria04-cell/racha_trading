@@ -41,6 +41,7 @@ export function RecentTradesCard({ trades, historyHref }: RecentTradesCardProps)
           {hasTrades && historyHref ? (
             <Link
               href={historyHref}
+              prefetch={true}
               className="group inline-flex min-h-8 items-center gap-1 text-[11px] font-semibold text-mint/80 transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
             >
               Historial completo

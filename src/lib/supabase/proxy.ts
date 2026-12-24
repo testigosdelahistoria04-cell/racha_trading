@@ -39,8 +39,9 @@ function redirectPreservingSession(url: URL, source: NextResponse): NextResponse
 /**
  * Refresca la sesión de Supabase y protege todas las rutas salvo /login.
  *
- * Se ejecuta en el proxy (antes del render). Aun así, el layout protegido
- * vuelve a validar al usuario y RLS protege cada fila en la base de datos.
+ * Se ejecuta en el proxy (antes del render). El layout protegido reutiliza
+ * esta sesión ya validada con getSession() (sin otra petición de red) y RLS
+ * protege cada fila en la base de datos.
  */
 export async function updateSession(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

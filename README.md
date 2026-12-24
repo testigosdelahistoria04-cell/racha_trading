@@ -27,7 +27,7 @@ Next.js (App Router) · TypeScript · Tailwind CSS · Recharts · Supabase.
 
 ---
 
-## 1. Qué incluye (Fases 1, 2 y 3)
+## 1. Qué incluye (Fases 1, 2 y 3 + rendimiento)
 
 - Proyecto **Next.js 16** (App Router, `src/`, TypeScript estricto) con **Tailwind CSS 4** y modo oscuro por defecto.
 - **PWA instalable**: `manifest.json`, iconos `any` + `maskable` + Apple touch, service worker propio, página offline y prompt de instalación.
@@ -43,6 +43,7 @@ Next.js (App Router) · TypeScript · Tailwind CSS · Recharts · Supabase.
   - `/ajustes` — sesión, instalación de la PWA, privacidad, cierre de sesión y **Respaldo CSV** de la cuenta activa o de todas las cuentas.
   - **Registro rápido táctil** (desde el botón de cabecera, el botón lateral de escritorio o el FAB móvil): activo limitado a la cuenta activa, fecha operativa automática de Bogotá editable, botones grandes `+R:R objetivo` y `−1R`, resultado libre, etiqueta de ejecución, notas breves; alta, edición y borrado con refresco inmediato de todos los cálculos.
 - Estados de carga vacía honestos y un estado de error claro si falta ejecutar el SQL o Supabase no responde.
+- **Navegación con respuesta inmediata:** `loading.tsx` con skeletons oscuros por ruta, enlaces con `prefetch={true}`, estado activo optimista en escritorio y móvil, reutilización de la sesión ya validada por el proxy y lecturas de workspace memoizadas por petición con columnas mínimas.
 
 > **Alcance actual:** la Fase 3 añade el registro rápido de operaciones, el historial editable, el simulador en vivo en `/` y `/analitica`, la gestión completa de cuentas y el respaldo CSV. No requiere SQL nuevo: las políticas RLS ya creadas permiten el CRUD del propietario. La subida de capturas a `trade-images`, la importación CSV y el tamaño de posición siguen pendientes; el bucket privado ya está preparado.
 
@@ -248,13 +249,13 @@ La app usa [`@supabase/ssr`](https://supabase.com/docs/guides/auth/server-side/n
 | --- | --- |
 | `src/lib/supabase/config.ts` | Lee y valida `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Reconoce los placeholders del `.env.example` y muestra el aviso de configuración en vez de romperse. |
 | `src/lib/supabase/client.ts` | Cliente de navegador (`createBrowserClient`), singleton perezoso. Lo usan login, logout y el CRUD de activos. |
-| `src/lib/supabase/server.ts` | Cliente de servidor por petición (`createServerClient` + `cookies()`), y `getServerSession()` memoizado que llama a `auth.getUser()`. |
+| `src/lib/supabase/server.ts` | Cliente de servidor memoizado por petición (`cache`) y dos helpers de sesión: `getServerSession()` (llama a `auth.getUser()`; se usa en `/login`) y `getProxyValidatedSession()` (lee `auth.getSession()` de las cookies, sin otra petición de red; se usa dentro de `(app)`). |
 | `src/lib/supabase/proxy.ts` + `src/proxy.ts` | En Next.js 16 el antiguo middleware es `proxy.ts`. Refresca la sesión, valida con `getUser()` y redirige: sin sesión → `/login`; con sesión en `/login` → `/`. |
-| `src/app/(app)/layout.tsx` | Segunda barrera: vuelve a comprobar la sesión antes de renderizar cualquier página privada y monta el shell. |
+| `src/app/(app)/layout.tsx` | Reutiliza la sesión que el proxy ya validó y refrescó (`getProxyValidatedSession`), redirige a `/login` si no existe y monta el shell. No repite el `getUser()` de red. |
 | `src/app/login/page.tsx` + `src/components/auth/LoginForm.tsx` | Pantalla de acceso. Valida, traduce errores de Supabase Auth, permite mostrar la contraseña y respeta un destino interno seguro (`?next=/cuentas`). |
 | `src/components/auth/SignOutButton.tsx` | Cierra sesión en Supabase (con intento `local` de respaldo si falla la red), limpia cookies y vuelve a `/login`. |
 
-**Flujo de una petición protegida:** proxy → refresco/validación de sesión → layout protegido → consulta a Supabase con la sesión del usuario → RLS filtra filas. Aunque alguien saltara la interfaz, RLS impide leer o escribir datos ajenos (salvo el catálogo compartido de activos, que es editable por diseño).
+**Flujo de una petición protegida:** proxy → `getUser()` valida y refresca la sesión → layout protegido → `getSession()` reutiliza esa sesión sin otra llamada de red → consultas a Supabase con el JWT del usuario → RLS filtra filas. Aunque alguien saltara la interfaz, RLS impide leer o escribir datos ajenos (salvo el catálogo compartido de activos, que es editable por diseño). La validación fuerte contra Supabase Auth sigue viviendo en el proxy; el layout solo evita repetirla en la misma petición.
 
 `sanitizeNextPath()` rechaza URLs absolutas, `//`, barras invertidas y caracteres de control para evitar redirecciones abiertas. Los errores de acceso se muestran con mensajes genéricos y útiles (credenciales incorrectas, correo sin confirmar, rate limit, red).
 
@@ -395,7 +396,18 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ---
 
-## 8. Estructura del proyecto
+## 8. Rendimiento de navegación
+
+- **Respuesta visual inmediata:** hay `loading.tsx` en `src/app/(app)/` y en cada ruta principal (`cuentas`, `activos`, `analitica`, `historial`, `ajustes`). Todos usan `WorkspaceLoading`, un esqueleto oscuro con la misma silueta que el contenido (cabecera, chips, tarjetas, filas) y `aria-busy`, con animación desactivada si el sistema pide movimiento reducido. Al pulsar un acceso, Next muestra el skeleton al instante mientras llegan los datos.
+- **Prefetch real:** los enlaces del menú lateral y de la barra inferior usan `<Link prefetch={true}>`; también los accesos internos de la marca, «Catálogo», «Historial completo» y «Volver al panel». En una prueba local, el menú prefetcheó `/`, `/cuentas`, `/activos`, `/analitica` y `/ajustes` antes del clic.
+- **Estado activo optimista:** `AppShell` guarda `pendingHref` en `onClick` y lo sincroniza con `usePathname()`. El acceso queda marcado con `aria-current="page"` y los estilos activos en el mismo clic, sin esperar la respuesta del servidor. Un temporizador de 8 s evita que el estado optimista se quede colgado si una navegación falla. Los clics con modificador (`Ctrl`/`Cmd`, clic central…) no alteran el estado.
+- **Una sola validación de Auth por petición:** el proxy sigue haciendo `getUser()` para validar y refrescar. El layout protegido y `/ajustes` usan `getProxyValidatedSession()`, que llama a `getSession()` (lectura de la sesión ya emitida) en lugar de repetir `getUser()`. `/login` mantiene `getServerSession()` con `getUser()` porque es una ruta pública. En una carga completa de `/cuentas` medimos **1 llamada a `/auth/v1/user`** (solo el proxy), frente a las 2 anteriores.
+- **Consultas memoizadas y mínimas:** `createSupabaseServerClient()` y las lecturas de `src/lib/data/workspace.ts` están envueltas en `cache()` de React, de modo que el layout y la página comparten la misma consulta dentro de una petición. En la misma prueba, `/cuentas` hizo **1× portfolios, 1× portfolio_assets y 1× assets** (antes se repetían las dos primeras). Las consultas independientes de cada página se lanzan con `Promise.all`; las columnas se listan explícitamente en constantes. `getAnalyticsTradesForPortfolio()` selecciona solo siete campos para el motor y se omiten `imagen_url` (mapeada a `null`) y la relación de activos donde no se usan.
+- **Prueba local:** con un Supabase simulado que añade 800 ms a cada lectura REST, el skeleton apareció entre ~50 y ~110 ms desde el clic (con el estado activo ya cambiado) y el contenido llegó después de ~0,85–1,7 s. En móvil de 390 px, la barra inferior marcó «Activos» al instante y mostró el skeleton sin desbordamiento horizontal.
+
+---
+
+## 9. Estructura del proyecto
 
 ```text
 .
@@ -420,6 +432,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 │  │  ├─ login/page.tsx         # Acceso (público)
 │  │  ├─ (app)/
 │  │  │  ├─ layout.tsx          # Layout protegido + AppShell + QuickTradeProvider
+│  │  │  ├─ loading.tsx         # Skel. del panel (y loading.tsx por subruta)
 │  │  │  ├─ page.tsx            # Panel: simulador, salud, KPIs, recientes
 │  │  │  ├─ cuentas/page.tsx    # Wrapper server → PortfoliosManager
 │  │  │  ├─ historial/page.tsx  # Diario completo de la cuenta activa
@@ -440,11 +453,11 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 │  │  ├─ simulation/SimulationAssetChips.tsx
 │  │  ├─ trades/                # QuickTradeProvider, TradeFormDialog, QuickTradeControls
 │  │  ├─ pwa/                   # Registro SW, listening de instalación, tarjeta
-│  │  └─ ui/                    # PageHeader, WorkspaceErrorState, useModalDialog
+│  │  └─ ui/                    # PageHeader, WorkspaceLoading, WorkspaceErrorState, useModalDialog
 │  ├─ lib/
 │  │  ├─ auth/redirect.ts       # Sanitizado de next + traducción de errores
 │  │  ├─ csvExport.ts           # CSV puro: escape, BOM, nombres de archivo
-│  │  ├─ data/workspace.ts      # Consultas server a Supabase + errores tipados
+│  │  ├─ data/workspace.ts      # Consultas cacheadas por petición + columnas mínimas
 │  │  ├─ portfolio/active.ts    # Cookie cliente y elección de cuenta activa
 │  │  ├─ portfolio/active.server.ts
 │  │  ├─ pwa/install.ts
@@ -458,7 +471,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ---
 
-## 9. Scripts
+## 10. Scripts
 
 | Comando | Qué hace |
 | --- | --- |
@@ -471,11 +484,12 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ---
 
-## 10. Verificación realizada
+## 11. Verificación realizada
 
 - `npm run typecheck` ✅
 - `npm run build` ✅ (Next.js 16.5.3; incluye `/`, `/cuentas`, `/activos`, `/analitica`, `/historial`, `/ajustes` y `/login`)
 - `npm test` ✅ — **27 pruebas**: 23 del motor (fechas Bogotá/bisiesto, 0 trades, edge, interés compuesto, salud estática/trailing, límites y márgenes, desgloses con relleno de huecos, rachas reales vs. teóricas, día siguiente y salidas finitas) y 4 del CSV (BOM/CRLF/cabeceras, escape de comillas y `;`, neutralización de fórmulas, nombres de archivo).
+- **Rendimiento de navegación (Chrome headless + Supabase simulado con 800 ms de latencia REST):** los skeletons aparecieron entre 54 y 112 ms tras el clic con el acceso ya marcado como activo; el prefetch cubrió los cuatro destinos del menú; una carga completa de `/cuentas` hizo solo 1 llamada a `/auth/v1/user` y 1 consulta REST a cada una de `portfolios`, `portfolio_assets` y `assets`; la barra móvil marcó «Activos» al instante con skeleton y sin overflow. Los únicos errores de consola de la prueba fueron peticiones de prefetch abortadas deliberadamente por el test para poder observar el estado de carga.
 - SQL probado con **PostgreSQL en memoria (PGlite)** y stubs de `auth`/`storage`:
   - esquema Fase 1: seed, trigger, RLS entre dos usuarios, Storage por carpeta, idempotencia;
   - Fase 2: `authenticated` inserta/actualiza activos y usa la secuencia, `DELETE` bloqueado, constraints de símbolo/R:R/desplazamiento activas, aislamiento de portfolios/trades intacto;
@@ -505,7 +519,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ---
 
-## 11. Seguridad y mantenimiento
+## 12. Seguridad y mantenimiento
 
 - La clave `anon`/`publishable` es pública por diseño; la seguridad real reside en RLS. **Nunca** uses `service_role` en el cliente ni la subas al repositorio.
 - El catálogo `assets` es compartido y editable por cualquier usuario autenticado (Fase 2). Si en el futuro abres el registro a más personas y quieres que cada una edite solo sus activos, añade `user_id`/rol y ajusta las políticas `assets_*`; hoy la política pedida es global.

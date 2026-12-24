@@ -6,17 +6,17 @@ import { SimulationAssetChips } from "@/components/simulation/SimulationAssetChi
 import { PageHeader } from "@/components/ui/PageHeader";
 import { WorkspaceErrorState } from "@/components/ui/WorkspaceErrorState";
 import {
+  getAnalyticsTradesForPortfolio,
   firstError,
   getPortfolioAssetLinks,
   getPortfolios,
-  getTradesForPortfolio,
+  type AnalyticsTradeRecord,
 } from "@/lib/data/workspace";
 import { resolveActivePortfolio } from "@/lib/portfolio/active.server";
 import {
   calculateTradingAnalytics,
   simulationAssetsFromLinks,
 } from "@/lib/tradingAnalytics";
-import type { Trade } from "@/types/trading";
 
 export const dynamic = "force-dynamic";
 
@@ -42,11 +42,11 @@ export default async function AnalyticsPage({ searchParams }: AnalyticsPageProps
   const portfolios = portfoliosResult.data ?? [];
   const selected = await resolveActivePortfolio(portfolios, requestedId);
 
-  let trades: Trade[] = [];
+  let trades: AnalyticsTradeRecord[] = [];
   let tradesError = null;
 
   if (selected) {
-    const tradesResult = await getTradesForPortfolio(selected.id);
+    const tradesResult = await getAnalyticsTradesForPortfolio(selected.id);
     trades = tradesResult.data ?? [];
     tradesError = tradesResult.error;
   }

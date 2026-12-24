@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { BrandLockup } from "@/components/brand/Brand";
 import { UserAvatar } from "@/components/layout/UserAvatar";
@@ -53,6 +53,38 @@ export function AppShell({
   children: ReactNode;
 }) {
   const pathname = usePathname() || "/";
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  // Al completarse la navegación, el pathname real toma el relevo.
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname]);
+
+  // Si una navegación no llega a completarse, no dejamos el estado optimista
+  // bloqueado indefinidamente.
+  useEffect(() => {
+    if (!pendingHref) return;
+    const timer = window.setTimeout(() => setPendingHref(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [pendingHref]);
+
+  const activePath = pendingHref ?? pathname;
+
+  // Marca el destino como activo en el mismo clic, sin esperar al servidor.
+  function markPendingNavigation(event: ReactMouseEvent<HTMLAnchorElement>, href: string) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      href === pathname
+    ) {
+      return;
+    }
+    setPendingHref(href);
+  }
 
   return (
     <QuickTradeProvider portfolios={portfolios} links={links}>
@@ -78,13 +110,15 @@ export function AppShell({
           </p>
           <ul className="mt-3 space-y-1">
             {NAV_ITEMS.map((item) => {
-              const active = isActivePath(pathname, item.href);
+              const active = isActivePath(activePath, item.href);
               const Icon = item.icon;
 
               return (
                 <li key={item.href}>
                   <Link
                     href={item.href}
+                    prefetch={true}
+                    onClick={(event) => markPendingNavigation(event, item.href)}
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "group relative flex min-h-11 items-center gap-3 rounded-[14px] px-3.5 py-2.5",
@@ -162,6 +196,7 @@ export function AppShell({
             </span>
             <Link
               href="/ajustes"
+              prefetch={true}
               aria-label="Abrir ajustes y cuenta"
               className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60"
             >
@@ -189,13 +224,15 @@ export function AppShell({
       >
         <ul className="mx-auto grid max-w-xl grid-cols-5 px-1.5 pt-1.5 sm:px-6">
           {NAV_ITEMS.map((item) => {
-            const active = isActivePath(pathname, item.href);
+            const active = isActivePath(activePath, item.href);
             const Icon = item.icon;
 
             return (
               <li key={item.href}>
                 <Link
                   href={item.href}
+                  prefetch={true}
+                  onClick={(event) => markPendingNavigation(event, item.href)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "group relative flex min-h-[3.65rem] flex-col items-center justify-center gap-1.5 rounded-2xl",
