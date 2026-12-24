@@ -15,12 +15,10 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useModalDialog } from "@/components/ui/useModalDialog";
-import { WorkspaceErrorState } from "@/components/ui/WorkspaceErrorState";
-import type { WorkspaceError } from "@/lib/data/workspace";
 import {
   cn,
   formatCurrency,
@@ -28,17 +26,7 @@ import {
   formatPercent,
   formatRR,
 } from "@/lib/format";
-import { writeClientActivePortfolioCookie } from "@/lib/portfolio/active";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Asset, Portfolio, PortfolioAssetLink } from "@/types/trading";
-
-type PortfoliosManagerProps = {
-  portfolios: Portfolio[];
-  assets: Asset[];
-  links: PortfolioAssetLink[];
-  activePortfolioId: string | null;
-  loadError: WorkspaceError | null;
-};
 
 type PortfolioFormState = {
   nombre: string;
@@ -122,56 +110,6 @@ function formFromPortfolio(portfolio: Portfolio, links: readonly PortfolioAssetL
   };
 }
 
-function describePortfolioError(error: { code?: string | null; message?: string | null }): FormErrors {
-  const code = error.code ?? "";
-  const message = (error.message ?? "").toLowerCase();
-
-  if (code === "23505" || message.includes("duplicate key") || message.includes("portfolios_user_nombre_key")) {
-    return { nombre: "Ya tienes una cuenta con ese nombre. Elige otro." };
-  }
-
-  if (code === "23514" || message.includes("check constraint")) {
-    return {
-      form: "Algún valor no cumple las reglas de la cuenta. Revisa capital, riesgo, moneda y límites de drawdown.",
-    };
-  }
-
-  if (
-    code === "42501" ||
-    code === "PGRST301" ||
-    message.includes("row-level security") ||
-    message.includes("permission denied") ||
-    message.includes("not permitted")
-  ) {
-    return { form: "No tienes permiso para modificar esta cuenta. Vuelve a iniciar sesión e inténtalo de nuevo." };
-  }
-
-  if (code === "23503" || message.includes("foreign key")) {
-    return { form: "Uno de los activos ya no existe. Recarga la página e inténtalo de nuevo." };
-  }
-
-  console.error("[racha] Error guardando cuenta:", code, error.message);
-  return { form: "No pudimos guardar la cuenta. Revisa tu conexión e inténtalo de nuevo." };
-}
-
-function describeDeleteError(error: { code?: string | null; message?: string | null }): string {
-  const code = error.code ?? "";
-  const message = (error.message ?? "").toLowerCase();
-
-  if (
-    code === "42501" ||
-    code === "PGRST301" ||
-    message.includes("row-level security") ||
-    message.includes("permission denied") ||
-    message.includes("not permitted")
-  ) {
-    return "No tienes permiso para eliminar esta cuenta.";
-  }
-
-  console.error("[racha] Error eliminando cuenta:", code, error.message);
-  return "No pudimos eliminar la cuenta. Revisa tu conexión e inténtalo de nuevo.";
-}
-
 function FieldError({ id, children }: { id: string; children: ReactNode }) {
   return (
     <p id={id} role="alert" className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-coral">
@@ -190,14 +128,16 @@ function splitFieldIds(assets: readonly Asset[], linkedIds: readonly number[]) {
  * Gestión completa de portafolios: alta, edición y borrado con confirmación.
  * Las escrituras van directas a Supabase con la sesión del usuario y RLS.
  */
-export function PortfoliosManager({
-  portfolios,
-  assets,
-  links,
-  activePortfolioId,
-  loadError,
-}: PortfoliosManagerProps) {
-  const router = useRouter();
+export function PortfoliosManager() {
+  const {
+    portfolios,
+    assets,
+    links,
+    activePortfolioId,
+    createPortfolio,
+    updatePortfolio,
+    deletePortfolio,
+  } = useWorkspace();
   const sortedAssets = sortAssets(assets);
 
   const [modal, setModal] = useState<ModalState>(null);
@@ -355,115 +295,26 @@ export function PortfoliosManager({
     setIsSaving(true);
 
     try {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setErrors({
-          form: "Supabase no está configurado. Completa .env.local con tu proyecto real y reinicia la app.",
-        });
-        return;
-      }
+      const result =
+        modal.mode === "create"
+          ? await createPortfolio(payload, selectedAssetIds)
+          : await updatePortfolio(modal.portfolio.id, payload, selectedAssetIds);
 
-      if (modal.mode === "create") {
-        const { data: created, error: createError } = await supabase
-          .from("portfolios")
-          .insert(payload)
-          .select(PORTFOLIO_COLUMNS)
-          .single();
-
-        if (createError) {
-          setErrors(describePortfolioError(createError));
-          return;
-        }
-
-        const createdPortfolio = created as Portfolio | null;
-        if (!createdPortfolio?.id) {
-          setErrors({ form: "Supabase no devolvió la cuenta creada. Recarga la página para ver el resultado." });
-          return;
-        }
-
-        if (selectedAssetIds.length > 0) {
-          const { error: linkError } = await supabase.from("portfolio_assets").insert(
-            selectedAssetIds.map((assetId) => ({
-              portfolio_id: createdPortfolio.id,
-              asset_id: assetId,
-              activo_en_simulacion: true,
-            })),
-          );
-
-          if (linkError) {
-            const { error: rollbackError } = await supabase
-              .from("portfolios")
-              .delete()
-              .eq("id", createdPortfolio.id);
-            router.refresh();
-            setErrors({
-              form:
-                !rollbackError
-                  ? "No se pudieron vincular los activos, así que la cuenta no se creó. Inténtalo de nuevo."
-                  : "La cuenta se creó, pero no se pudieron vincular los activos. Búscala en la lista y edítala para completarla.",
-            });
-            return;
-          }
-        }
-
-        writeClientActivePortfolioCookie(createdPortfolio.id);
-        setNotice(`«${cleanName}» se creó y quedó como cuenta activa.`);
-        setModal(null);
-        router.refresh();
-        return;
-      }
-
-      const editing = modal.portfolio;
-      const { error: updateError } = await supabase
-        .from("portfolios")
-        .update(payload)
-        .eq("id", editing.id);
-
-      if (updateError) {
-        setErrors(describePortfolioError(updateError));
-        return;
-      }
-
-      const existingLinks = links.filter((link) => link.portfolio_id === editing.id);
-      const existingIds = new Set(existingLinks.map((link) => link.asset_id));
-      const wantedIds = new Set(selectedAssetIds);
-      const removeIds = existingLinks
-        .filter((link) => !wantedIds.has(link.asset_id))
-        .map((link) => link.id);
-      const addAssetIds = selectedAssetIds.filter((assetId) => !existingIds.has(assetId));
-
-      let linkSyncError: { code?: string | null; message?: string | null } | null = null;
-
-      if (removeIds.length > 0) {
-        const { error } = await supabase
-          .from("portfolio_assets")
-          .delete()
-          .in("id", removeIds);
-        if (error) linkSyncError = error;
-      }
-
-      if (!linkSyncError && addAssetIds.length > 0) {
-        const { error } = await supabase.from("portfolio_assets").insert(
-          addAssetIds.map((assetId) => ({
-            portfolio_id: editing.id,
-            asset_id: assetId,
-            activo_en_simulacion: true,
-          })),
+      if (result.error) {
+        setErrors(
+          result.error.field === "nombre"
+            ? { nombre: result.error.message }
+            : { form: result.error.message },
         );
-        if (error) linkSyncError = error;
-      }
-
-      if (linkSyncError) {
-        router.refresh();
-        setErrors({
-          form: "Los datos de la cuenta se guardaron, pero no se pudieron actualizar todos los activos vinculados. Vuelve a intentarlo para completar el cambio.",
-        });
         return;
       }
 
-      setNotice(`«${cleanName}» actualizada.`);
+      setNotice(
+        modal.mode === "create"
+          ? `«${cleanName}» se creó y quedó como cuenta activa.`
+          : `«${cleanName}» actualizada.`,
+      );
       setModal(null);
-      router.refresh();
     } catch (caught) {
       console.error("[racha] Error inesperado guardando cuenta:", caught);
       setErrors({
@@ -482,36 +333,14 @@ export function PortfoliosManager({
     setIsSaving(true);
 
     try {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setErrors({ form: "Supabase no está configurado. Completa .env.local y reinicia la app." });
+      const result = await deletePortfolio(target.id);
+      if (result.error) {
+        setErrors({ form: result.error.message });
         return;
-      }
-
-      const { data, error } = await supabase
-        .from("portfolios")
-        .delete()
-        .eq("id", target.id)
-        .select("id");
-
-      if (error) {
-        setErrors({ form: describeDeleteError(error) });
-        return;
-      }
-
-      if (!data || data.length === 0) {
-        setErrors({ form: "La cuenta ya no existe. Cierra el diálogo y recarga la página." });
-        return;
-      }
-
-      if (activePortfolioId === target.id) {
-        const remaining = portfolios.filter((portfolio) => portfolio.id !== target.id);
-        writeClientActivePortfolioCookie(remaining[0]?.id ?? null);
       }
 
       setNotice(`La cuenta «${target.nombre}» se eliminó.`);
       setModal(null);
-      router.refresh();
     } catch (caught) {
       console.error("[racha] Error inesperado eliminando cuenta:", caught);
       setErrors({
@@ -522,7 +351,7 @@ export function PortfoliosManager({
     }
   }
 
-  const trigger = !loadError ? (
+  const trigger = (
     <button
       type="button"
       onClick={openCreate}
@@ -531,7 +360,7 @@ export function PortfoliosManager({
       <Plus className="size-[17px]" strokeWidth={2.2} aria-hidden="true" />
       Nueva cuenta
     </button>
-  ) : undefined;
+  );
 
   return (
     <div className="pb-1">
@@ -546,12 +375,6 @@ export function PortfoliosManager({
         action={trigger}
       />
 
-      {loadError ? (
-        <div className="mt-7">
-          <WorkspaceErrorState error={loadError} />
-        </div>
-      ) : (
-        <>
           {notice ? (
             <div
               role="status"
@@ -1347,8 +1170,6 @@ export function PortfoliosManager({
               </div>
             ) : null}
           </dialog>
-        </>
-      )}
     </div>
   );
 }

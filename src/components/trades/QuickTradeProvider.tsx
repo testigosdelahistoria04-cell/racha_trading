@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, LoaderCircle, Trash2, TriangleAlert, X } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -11,17 +10,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useModalDialog } from "@/components/ui/useModalDialog";
 import { cn, formatDateShort, formatR, formatRR } from "@/lib/format";
-import {
-  ACTIVE_PORTFOLIO_COOKIE,
-  chooseActivePortfolio,
-  readClientCookie,
-} from "@/lib/portfolio/active";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { PortfolioAssetLink } from "@/types/trading";
 import { TradeFormDialog } from "./TradeFormDialog";
-import type { EditableTrade, QuickPortfolio } from "./types";
+import type { EditableTrade } from "./types";
 
 type QuickTradeContextValue = {
   openNewTrade: () => void;
@@ -44,45 +37,14 @@ type FormDialogState =
   | { mode: "edit"; trade: EditableTrade }
   | null;
 
-type QuickTradeProviderProps = {
-  portfolios: QuickPortfolio[];
-  links: PortfolioAssetLink[];
-  children: ReactNode;
-};
-
-function resolveClientActivePortfolioId(portfolios: QuickPortfolio[]): string | null {
-  if (typeof window === "undefined") return null;
-
-  const fromQuery = new URLSearchParams(window.location.search).get("cuenta");
-  const fromCookie = readClientCookie(ACTIVE_PORTFOLIO_COOKIE);
-  return chooseActivePortfolio(portfolios, fromQuery, fromCookie)?.id ?? null;
-}
-
-function describeDeleteError(error: { code?: string | null; message?: string | null }): string {
-  const code = error.code ?? "";
-  const message = (error.message ?? "").toLowerCase();
-
-  if (
-    code === "42501" ||
-    code === "PGRST301" ||
-    message.includes("row-level security") ||
-    message.includes("permission denied") ||
-    message.includes("not permitted")
-  ) {
-    return "No tienes permiso para eliminar esta operación.";
-  }
-
-  console.error("[racha] Error eliminando operación:", code, error.message);
-  return "No pudimos eliminar la operación. Revisa tu conexión e inténtalo de nuevo.";
-}
-
 /**
  * Estado global del registro rápido: un único formulario táctil y un único
- * diálogo de confirmación para toda la app. Tras guardar/eliminar refresca los
- * Server Components para recalcular KPIs, salud y gráficas.
+ * diálogo de confirmación para toda la app. Las mutaciones son optimistas en
+ * WorkspaceProvider: la interfaz se actualiza al instante y la revalidación
+ * canónica ocurre en segundo plano.
  */
-export function QuickTradeProvider({ portfolios, links, children }: QuickTradeProviderProps) {
-  const router = useRouter();
+export function QuickTradeProvider({ children }: { children: ReactNode }) {
+  const { portfolios, links, activePortfolioId } = useWorkspace();
   const [formDialog, setFormDialog] = useState<FormDialogState>(null);
   const [deleteTarget, setDeleteTarget] = useState<EditableTrade | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -97,9 +59,9 @@ export function QuickTradeProvider({ portfolios, links, children }: QuickTradePr
     setDeleteTarget(null);
     setFormDialog({
       mode: "create",
-      portfolioId: resolveClientActivePortfolioId(portfolios),
+      portfolioId: activePortfolioId,
     });
-  }, [portfolios]);
+  }, [activePortfolioId]);
 
   const openEditTrade = useCallback((trade: EditableTrade) => {
     setDeleteTarget(null);
@@ -119,13 +81,11 @@ export function QuickTradeProvider({ portfolios, links, children }: QuickTradePr
   function handleSaved(message: string) {
     setFormDialog(null);
     setToast(message);
-    router.refresh();
   }
 
   function handleDeleted(message: string) {
     setDeleteTarget(null);
     setToast(message);
-    router.refresh();
   }
 
   const deleteSymbol = deleteTarget
@@ -140,8 +100,6 @@ export function QuickTradeProvider({ portfolios, links, children }: QuickTradePr
         <TradeFormDialog
           key={formDialog.mode === "edit" ? `edit-${formDialog.trade.id}` : "create"}
           mode={formDialog.mode}
-          portfolios={portfolios}
-          links={links}
           initialPortfolioId={formDialog.mode === "create" ? formDialog.portfolioId : undefined}
           trade={formDialog.mode === "edit" ? formDialog.trade : undefined}
           onClose={() => setFormDialog(null)}
@@ -193,6 +151,7 @@ function DeleteTradeDialog({
   onClose: () => void;
   onDeleted: (message: string) => void;
 }) {
+  const { deleteTrade } = useWorkspace();
   const dialogRef = useModalDialog(true);
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -204,25 +163,9 @@ function DeleteTradeDialog({
     setIsDeleting(true);
 
     try {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setError("Supabase no está configurado. Completa .env.local y reinicia la app.");
-        return;
-      }
-
-      const { data, error: deleteError } = await supabase
-        .from("trades")
-        .delete()
-        .eq("id", trade.id)
-        .select("id");
-
-      if (deleteError) {
-        setError(describeDeleteError(deleteError));
-        return;
-      }
-
-      if (!data || data.length === 0) {
-        setError("La operación ya no existe. Cierra este diálogo y recarga la página.");
+      const result = await deleteTrade(trade.id);
+      if (result.error) {
+        setError(result.error.message);
         return;
       }
 

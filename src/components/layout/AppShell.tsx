@@ -10,16 +10,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { BrandLockup } from "@/components/brand/Brand";
 import { UserAvatar } from "@/components/layout/UserAvatar";
 import { QuickTradeButton, QuickTradeFab } from "@/components/trades/QuickTradeControls";
-import { QuickTradeProvider } from "@/components/trades/QuickTradeProvider";
-import type { QuickPortfolio } from "@/components/trades/types";
 import { cn } from "@/lib/format";
-import type { PortfolioAssetLink } from "@/types/trading";
 
 type NavItem = {
   href: string;
@@ -41,19 +38,16 @@ function isActivePath(pathname: string, href: string): boolean {
 }
 
 /** Estructura visual de la app autenticada: sidebar en escritorio, bottom nav en móvil. */
-export function AppShell({
-  userEmail,
-  portfolios,
-  links,
-  children,
-}: {
-  userEmail: string;
-  portfolios: QuickPortfolio[];
-  links: PortfolioAssetLink[];
-  children: ReactNode;
-}) {
+export function AppShell({ userEmail, children }: { userEmail: string; children: ReactNode }) {
   const pathname = usePathname() || "/";
+  const router = useRouter();
   const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  // El historial no está en la barra de 5 accesos y su enlace vive bajo el
+  // fold; lo prebuscamos una vez para que también abra sin red al pulsarlo.
+  useEffect(() => {
+    router.prefetch("/historial");
+  }, [router]);
 
   // Al completarse la navegación, el pathname real toma el relevo.
   useEffect(() => {
@@ -87,7 +81,6 @@ export function AppShell({
   }
 
   return (
-    <QuickTradeProvider portfolios={portfolios} links={links}>
     <div className="min-h-dvh">
       <a
         href="#contenido-principal"
@@ -262,6 +255,5 @@ export function AppShell({
 
       <QuickTradeFab />
     </div>
-    </QuickTradeProvider>
   );
 }

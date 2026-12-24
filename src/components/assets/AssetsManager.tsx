@@ -10,7 +10,6 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -18,17 +17,10 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { WorkspaceErrorState } from "@/components/ui/WorkspaceErrorState";
-import type { WorkspaceError } from "@/lib/data/workspace";
 import { cn, formatRR } from "@/lib/format";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Asset } from "@/types/trading";
-
-type AssetsManagerProps = {
-  initialAssets: Asset[];
-  loadError: WorkspaceError | null;
-};
 
 type AssetFormState = {
   simbolo: string;
@@ -90,42 +82,6 @@ function formFromAsset(asset: Asset): AssetFormState {
   };
 }
 
-function describeAssetSaveError(error: { code?: string | null; message?: string | null }): FormErrors {
-  const code = error.code ?? "";
-  const message = (error.message ?? "").toLowerCase();
-
-  if (code === "23505" || message.includes("duplicate key") || message.includes("assets_simbolo_key")) {
-    return { simbolo: "Ya existe un activo con ese símbolo. El símbolo es único en el catálogo." };
-  }
-
-  if (code === "23514" || message.includes("check constraint")) {
-    return {
-      form: "Algún valor no cumple las reglas del catálogo. Revisa el R:R, el desplazamiento y el orden intradía.",
-    };
-  }
-
-  if (
-    code === "42501" ||
-    code === "PGRST301" ||
-    message.includes("row-level security") ||
-    message.includes("permission denied") ||
-    message.includes("not permitted")
-  ) {
-    return {
-      form: "No tienes permiso para guardar activos. Ejecuta el parche SQL de permisos de assets en Supabase y vuelve a intentarlo.",
-    };
-  }
-
-  if (code === "23502") {
-    return { form: "Faltan datos obligatorios para guardar el activo." };
-  }
-
-  console.error("[racha] Error guardando activo:", code, error.message);
-  return {
-    form: "No pudimos guardar el activo. Revisa tu conexión e inténtalo de nuevo en unos segundos.",
-  };
-}
-
 function offsetLabels(offset: number): { short: string; full: string } {
   return offset === 1
     ? { short: "Día siguiente", full: "Cuenta para el día siguiente" }
@@ -175,21 +131,16 @@ function FieldError({ id, children }: { id: string; children: ReactNode }) {
  * Catálogo editable. Las altas y ediciones se hacen directamente contra la
  * tabla `assets` con la sesión del usuario; RLS decide si la escritura procede.
  */
-export function AssetsManager({ initialAssets, loadError }: AssetsManagerProps) {
-  const router = useRouter();
+export function AssetsManager() {
+  const { assets, createAsset, updateAsset } = useWorkspace();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const symbolInputRef = useRef<HTMLInputElement>(null);
 
-  const [assets, setAssets] = useState<Asset[]>(() => sortAssets(initialAssets));
   const [modal, setModal] = useState<ModalState>(null);
-  const [form, setForm] = useState<AssetFormState>(() => emptyForm(initialAssets));
+  const [form, setForm] = useState<AssetFormState>(() => emptyForm(assets));
   const [errors, setErrors] = useState<FormErrors>({});
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    setAssets(sortAssets(initialAssets));
-  }, [initialAssets]);
 
   useEffect(() => {
     if (!notice) return;
@@ -295,50 +246,26 @@ export function AssetsManager({ initialAssets, loadError }: AssetsManagerProps) 
     };
 
     try {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setErrors({
-          form: "Supabase no está configurado. Completa .env.local con tu proyecto real y reinicia la app.",
-        });
-        return;
-      }
-
       const result =
         modal.mode === "edit"
-          ? await supabase
-              .from("assets")
-              .update(payload)
-              .eq("id", modal.asset.id)
-              .select(ASSET_COLUMNS)
-              .single()
-          : await supabase.from("assets").insert(payload).select(ASSET_COLUMNS).single();
+          ? await updateAsset(modal.asset.id, payload)
+          : await createAsset(payload);
 
       if (result.error) {
-        setErrors(describeAssetSaveError(result.error));
+        setErrors(
+          result.error.field === "simbolo"
+            ? { simbolo: result.error.message }
+            : { form: result.error.message },
+        );
         return;
       }
 
-      const saved = result.data as Asset | null;
-      if (!saved) {
-        setErrors({ form: "Supabase no devolvió el activo guardado. Recarga la página para ver el resultado." });
-        return;
-      }
-
-      const normalized = normalizeAsset(saved);
-      setAssets((current) =>
-        sortAssets(
-          modal.mode === "edit"
-            ? current.map((asset) => (asset.id === normalized.id ? normalized : asset))
-            : [...current, normalized],
-        ),
-      );
       setNotice(
         modal.mode === "edit"
-          ? `${normalized.simbolo} actualizado. El cambio ya aplica a tus cuentas y al motor estadístico.`
-          : `${normalized.simbolo} se agregó al catálogo.`,
+          ? `${payload.simbolo} actualizado. El cambio ya aplica a tus cuentas y al motor estadístico.`
+          : `${payload.simbolo} se agregó al catálogo.`,
       );
       setModal(null);
-      router.refresh();
     } catch (error) {
       console.error("[racha] Error inesperado guardando activo:", error);
       setErrors({
@@ -349,7 +276,7 @@ export function AssetsManager({ initialAssets, loadError }: AssetsManagerProps) 
     }
   }
 
-  const trigger = !loadError ? (
+  const trigger = (
     <button
       type="button"
       onClick={openCreate}
@@ -358,7 +285,7 @@ export function AssetsManager({ initialAssets, loadError }: AssetsManagerProps) 
       <Plus className="size-[17px]" strokeWidth={2.2} aria-hidden="true" />
       Nuevo activo
     </button>
-  ) : undefined;
+  );
 
   return (
     <div className="pb-1">
@@ -373,12 +300,6 @@ export function AssetsManager({ initialAssets, loadError }: AssetsManagerProps) 
         action={trigger}
       />
 
-      {loadError ? (
-        <div className="mt-7">
-          <WorkspaceErrorState error={loadError} />
-        </div>
-      ) : (
-        <>
           {notice ? (
             <div
               role="status"
@@ -796,8 +717,6 @@ export function AssetsManager({ initialAssets, loadError }: AssetsManagerProps) 
               </div>
             ) : null}
           </dialog>
-        </>
-      )}
     </div>
   );
 }

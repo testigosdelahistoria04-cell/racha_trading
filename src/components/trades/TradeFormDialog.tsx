@@ -12,20 +12,19 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useModalDialog } from "@/components/ui/useModalDialog";
 import {
   cn,
   formatDateShort,
   formatRR,
 } from "@/lib/format";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   getBogotaDateTime,
   getOperationalDateForAsset,
   isValidIsoDate,
 } from "@/lib/tradingAnalytics";
-import type { PortfolioAssetLink } from "@/types/trading";
-import type { EditableTrade, QuickPortfolio } from "./types";
+import type { EditableTrade } from "./types";
 
 const EXECUTION_LABELS = [
   "Plan perfecto",
@@ -36,8 +35,6 @@ const EXECUTION_LABELS = [
 
 type TradeFormDialogProps = {
   mode: "create" | "edit";
-  portfolios: QuickPortfolio[];
-  links: PortfolioAssetLink[];
   /** Cuenta activa al abrir el alta. */
   initialPortfolioId?: string | null;
   /** Operación a editar (modo edit). */
@@ -65,36 +62,6 @@ function roughlyEqual(a: number, b: number): boolean {
   return Number.isFinite(a) && Math.abs(a - b) < 1e-9;
 }
 
-function describeTradeSaveError(error: { code?: string | null; message?: string | null }): FieldErrors {
-  const code = error.code ?? "";
-  const message = (error.message ?? "").toLowerCase();
-
-  if (code === "23514" || message.includes("check constraint")) {
-    return { form: "Algún valor no cumple las reglas de la operación. Revisa el resultado y la fecha." };
-  }
-
-  if (code === "23503" || message.includes("foreign key")) {
-    return { form: "El activo o la cuenta ya no están disponibles. Cierra el formulario y recarga la página." };
-  }
-
-  if (
-    code === "42501" ||
-    code === "PGRST301" ||
-    message.includes("row-level security") ||
-    message.includes("permission denied") ||
-    message.includes("not permitted")
-  ) {
-    return { form: "No tienes permiso para guardar esta operación en la cuenta seleccionada." };
-  }
-
-  if (code === "PGRST116") {
-    return { form: "La operación ya no existe. Cierra el formulario y recarga la página." };
-  }
-
-  console.error("[racha] Error guardando operación:", code, error.message);
-  return { form: "No pudimos guardar la operación. Revisa tu conexión e inténtalo de nuevo." };
-}
-
 function FieldError({ id, children }: { id: string; children: ReactNode }) {
   return (
     <p id={id} role="alert" className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-coral">
@@ -110,13 +77,12 @@ function FieldError({ id, children }: { id: string; children: ReactNode }) {
  */
 export function TradeFormDialog({
   mode,
-  portfolios,
-  links,
   initialPortfolioId,
   trade,
   onClose,
   onSaved,
 }: TradeFormDialogProps) {
+  const { portfolios, links, createTrade, updateTrade } = useWorkspace();
   const dialogRef = useModalDialog(true);
   const isEdit = mode === "edit" && Boolean(trade);
 
@@ -253,29 +219,18 @@ export function TradeFormDialog({
     setIsSaving(true);
 
     try {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setErrors({
-          form: "Supabase no está configurado. Completa .env.local con tu proyecto real y reinicia la app.",
-        });
-        return;
-      }
-
       if (isEdit && trade) {
-        const { error } = await supabase
-          .from("trades")
-          .update({
+        const result = await updateTrade(trade.id, {
             asset_id: selectedAsset.id,
             fecha_operativa: fechaOperativa,
             resultado_r: roundedResult,
             rr_planificado: roundedRR,
             etiqueta_ejecucion: cleanLabel,
             notas: cleanNotes,
-          })
-          .eq("id", trade.id);
+          });
 
-        if (error) {
-          setErrors(describeTradeSaveError(error));
+        if (result.error) {
+          setErrors({ form: result.error.message });
           return;
         }
 
@@ -283,7 +238,7 @@ export function TradeFormDialog({
         return;
       }
 
-      const { error } = await supabase.from("trades").insert({
+      const result = await createTrade({
         portfolio_id: portfolioId,
         asset_id: selectedAsset.id,
         fecha_operativa: fechaOperativa,
@@ -293,8 +248,8 @@ export function TradeFormDialog({
         notas: cleanNotes,
       });
 
-      if (error) {
-        setErrors(describeTradeSaveError(error));
+      if (result.error) {
+        setErrors({ form: result.error.message });
         return;
       }
 

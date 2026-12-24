@@ -1,40 +1,10 @@
-import { redirect } from "next/navigation";
-import { AppShell } from "@/components/layout/AppShell";
-import { getPortfolioAssetLinks, getPortfolios } from "@/lib/data/workspace";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { getProxyValidatedSession } from "@/lib/supabase/server";
-
-export const dynamic = "force-dynamic";
+import { WorkspaceShell } from "@/components/providers/WorkspaceShell";
 
 /**
- * Layout de todas las rutas privadas. El proxy ya validó y refrescó la sesión
- * contra Supabase Auth en esta petición; aquí la reutilizamos con getSession()
- * para evitar un segundo viaje de red. Si no hay sesión, se redirige igualmente.
- * Las consultas de layout y página se comparten mediante el caché de React.
+ * Layout cliente-estático de las rutas privadas. No lee cookies, no valida
+ * sesión en red y no consulta Supabase: el proxy protege la petición y el
+ * WorkspaceProvider carga los datos una sola vez en el navegador.
  */
-export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
-  if (!isSupabaseConfigured()) {
-    redirect("/login");
-  }
-
-  const { user } = await getProxyValidatedSession();
-
-  if (!user) {
-    redirect("/login");
-  }
-
-  const [portfoliosResult, linksResult] = await Promise.all([
-    getPortfolios(),
-    getPortfolioAssetLinks(),
-  ]);
-
-  return (
-    <AppShell
-      userEmail={user.email ?? "Cuenta privada"}
-      portfolios={portfoliosResult.data ?? []}
-      links={linksResult.data ?? []}
-    >
-      {children}
-    </AppShell>
-  );
+export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
+  return <WorkspaceShell>{children}</WorkspaceShell>;
 }

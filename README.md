@@ -27,12 +27,12 @@ Next.js (App Router) · TypeScript · Tailwind CSS · Recharts · Supabase.
 
 ---
 
-## 1. Qué incluye (Fases 1, 2 y 3 + rendimiento)
+## 1. Qué incluye (Fases 1, 2, 3 + Workspace en cliente)
 
 - Proyecto **Next.js 16** (App Router, `src/`, TypeScript estricto) con **Tailwind CSS 4** y modo oscuro por defecto.
 - **PWA instalable**: `manifest.json`, iconos `any` + `maskable` + Apple touch, service worker propio, página offline y prompt de instalación.
 - **`schema_supabase.sql`** listo para pegar en el SQL Editor: tablas, restricciones, RLS, Storage, datos iniciales y bootstrap automático de usuarios. Incluye las políticas de escritura de activos de la Fase 2.
-- **Autenticación con Supabase Auth** (correo y contraseña) mediante cookies SSR, con proxy de refresco de sesión y layout protegido.
+- **Autenticación con Supabase Auth** (correo y contraseña) mediante cookies SSR, con proxy de refresco/validación y un WorkspaceProvider que carga los datos una vez en el navegador.
 - **Interfaz real y protegida**:
   - `/login` — acceso limpio, con validación, mostrar/ocultar contraseña y mensajes de error en español.
   - `/` — panel general con selector de cuenta, chips del **simulador en vivo**, KPIs y curva filtrados por los activos dentro de la simulación, **Salud de la cuenta**, ADN de la cuenta, activos vinculados y últimas operaciones editables. Incluye el botón destacado **«+ Registrar trade»**.
@@ -41,11 +41,11 @@ Next.js (App Router) · TypeScript · Tailwind CSS · Recharts · Supabase.
   - `/activos` — **catálogo editable**: alta y edición de activos con R:R objetivo, desplazamiento de jornada y orden intradía (modal accesible, validación y errores de constraints en español).
   - `/analitica` — **motor estadístico completo**: salud de cuenta, edge por operación, curva diaria en R/$ con Sharpe y Sortino, desgloses por día/semana/mes, rachas perdedoras reales vs. esperadas y análisis de día siguiente. Incluye los mismos chips de simulación en vivo.
   - `/ajustes` — sesión, instalación de la PWA, privacidad, cierre de sesión y **Respaldo CSV** de la cuenta activa o de todas las cuentas.
-  - **Registro rápido táctil** (desde el botón de cabecera, el botón lateral de escritorio o el FAB móvil): activo limitado a la cuenta activa, fecha operativa automática de Bogotá editable, botones grandes `+R:R objetivo` y `−1R`, resultado libre, etiqueta de ejecución, notas breves; alta, edición y borrado con refresco inmediato de todos los cálculos.
+  - **Registro rápido táctil** (desde el botón de cabecera, el botón lateral de escritorio o el FAB móvil): activo limitado a la cuenta activa, fecha operativa automática de Bogotá editable, botones grandes `+R:R objetivo` y `−1R`, resultado libre, etiqueta de ejecución, notas breves; alta, edición y borrado con actualización optimista inmediata en memoria y revalidación en segundo plano.
 - Estados de carga vacía honestos y un estado de error claro si falta ejecutar el SQL o Supabase no responde.
-- **Navegación con respuesta inmediata:** `loading.tsx` con skeletons oscuros por ruta, enlaces con `prefetch={true}`, estado activo optimista en escritorio y móvil, reutilización de la sesión ya validada por el proxy y lecturas de workspace memoizadas por petición con columnas mínimas.
+- **Navegación 100% cliente:** las seis rutas privadas se prerenderizan como páginas estáticas; un `WorkspaceProvider` carga una sola vez portfolios, activos, vínculos, trades y cuenta activa desde el navegador. Cambiar de pestaña no ejecuta consultas de datos ni RSC con datos; solo se renderiza la vista con el estado ya en memoria.
 
-> **Alcance actual:** la Fase 3 añade el registro rápido de operaciones, el historial editable, el simulador en vivo en `/` y `/analitica`, la gestión completa de cuentas y el respaldo CSV. No requiere SQL nuevo: las políticas RLS ya creadas permiten el CRUD del propietario. La subida de capturas a `trade-images`, la importación CSV y el tamaño de posición siguen pendientes; el bucket privado ya está preparado.
+> **Alcance actual:** además de la Fase 3, la app usa un **WorkspaceProvider** cliente con estado en memoria y mutaciones optimistas. No requiere SQL nuevo: las políticas RLS ya creadas permiten el CRUD del propietario y ahora también protegen las consultas hechas desde el navegador. La subida de capturas a `trade-images`, la importación CSV y el tamaño de posición siguen pendientes; el bucket privado ya está preparado.
 
 ---
 
@@ -248,14 +248,15 @@ La app usa [`@supabase/ssr`](https://supabase.com/docs/guides/auth/server-side/n
 | Archivo | Responsabilidad |
 | --- | --- |
 | `src/lib/supabase/config.ts` | Lee y valida `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Reconoce los placeholders del `.env.example` y muestra el aviso de configuración en vez de romperse. |
-| `src/lib/supabase/client.ts` | Cliente de navegador (`createBrowserClient`), singleton perezoso. Lo usan login, logout y el CRUD de activos. |
-| `src/lib/supabase/server.ts` | Cliente de servidor memoizado por petición (`cache`) y dos helpers de sesión: `getServerSession()` (llama a `auth.getUser()`; se usa en `/login`) y `getProxyValidatedSession()` (lee `auth.getSession()` de las cookies, sin otra petición de red; se usa dentro de `(app)`). |
+| `src/lib/supabase/client.ts` | Cliente de navegador (`createBrowserClient`), singleton perezoso. Lo usan login, logout, la carga inicial del workspace y todas las escrituras (trades, cuentas, activos, simulación). |
+| `src/lib/supabase/server.ts` | Cliente de servidor memoizado por petición (`cache`), `getServerSession()` (llama a `auth.getUser()`; se usa en `/login`) y `getProxyValidatedSession()` (helper heredado de lectura local para código de servidor). Las rutas privadas ya no usan consultas de servidor. |
 | `src/lib/supabase/proxy.ts` + `src/proxy.ts` | En Next.js 16 el antiguo middleware es `proxy.ts`. Refresca la sesión, valida con `getUser()` y redirige: sin sesión → `/login`; con sesión en `/login` → `/`. |
-| `src/app/(app)/layout.tsx` | Reutiliza la sesión que el proxy ya validó y refrescó (`getProxyValidatedSession`), redirige a `/login` si no existe y monta el shell. No repite el `getUser()` de red. |
+| `src/app/(app)/layout.tsx` | Layout estático: no lee cookies ni consulta Supabase. Monta `WorkspaceShell` (cliente), que carga los datos una vez y muestra el shell. El proxy es quien protege la petición inicial. |
+| `src/components/providers/WorkspaceProvider.tsx` | Contexto de datos cliente: `getSession()` local + cuatro lecturas en paralelo con el cliente de navegador; mantiene en memoria portfolios, assets, vínculos, trades y cuenta activa; expone mutaciones optimistas y `refreshWorkspace()`. |
 | `src/app/login/page.tsx` + `src/components/auth/LoginForm.tsx` | Pantalla de acceso. Valida, traduce errores de Supabase Auth, permite mostrar la contraseña y respeta un destino interno seguro (`?next=/cuentas`). |
 | `src/components/auth/SignOutButton.tsx` | Cierra sesión en Supabase (con intento `local` de respaldo si falla la red), limpia cookies y vuelve a `/login`. |
 
-**Flujo de una petición protegida:** proxy → `getUser()` valida y refresca la sesión → layout protegido → `getSession()` reutiliza esa sesión sin otra llamada de red → consultas a Supabase con el JWT del usuario → RLS filtra filas. Aunque alguien saltara la interfaz, RLS impide leer o escribir datos ajenos (salvo el catálogo compartido de activos, que es editable por diseño). La validación fuerte contra Supabase Auth sigue viviendo en el proxy; el layout solo evita repetirla en la misma petición.
+**Flujo de una petición protegida:** proxy → `getUser()` valida y refresca la sesión → Next sirve el layout y la página estáticos (sin datos) → `WorkspaceProvider` monta en el navegador, comprueba la sesión en cookies y lanza las cuatro lecturas en paralelo con el cliente de Supabase → RLS filtra cada fila. Al navegar entre pestañas ya no hay petición de datos a Next ni a Supabase: las vistas leen el contexto en memoria. Aunque alguien saltara la interfaz, RLS sigue impidiendo leer o escribir datos ajenos (salvo el catálogo compartido de activos, editable por diseño).
 
 `sanitizeNextPath()` rechaza URLs absolutas, `//`, barras invertidas y caracteres de control para evitar redirecciones abiertas. Los errores de acceso se muestran con mensajes genéricos y útiles (credenciales incorrectas, correo sin confirmar, rate limit, red).
 
@@ -396,14 +397,15 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ---
 
-## 8. Rendimiento de navegación
+## 8. WorkspaceProvider y navegación 100 % cliente (Fase 4)
 
-- **Respuesta visual inmediata:** hay `loading.tsx` en `src/app/(app)/` y en cada ruta principal (`cuentas`, `activos`, `analitica`, `historial`, `ajustes`). Todos usan `WorkspaceLoading`, un esqueleto oscuro con la misma silueta que el contenido (cabecera, chips, tarjetas, filas) y `aria-busy`, con animación desactivada si el sistema pide movimiento reducido. Al pulsar un acceso, Next muestra el skeleton al instante mientras llegan los datos.
-- **Prefetch real:** los enlaces del menú lateral y de la barra inferior usan `<Link prefetch={true}>`; también los accesos internos de la marca, «Catálogo», «Historial completo» y «Volver al panel». En una prueba local, el menú prefetcheó `/`, `/cuentas`, `/activos`, `/analitica` y `/ajustes` antes del clic.
-- **Estado activo optimista:** `AppShell` guarda `pendingHref` en `onClick` y lo sincroniza con `usePathname()`. El acceso queda marcado con `aria-current="page"` y los estilos activos en el mismo clic, sin esperar la respuesta del servidor. Un temporizador de 8 s evita que el estado optimista se quede colgado si una navegación falla. Los clics con modificador (`Ctrl`/`Cmd`, clic central…) no alteran el estado.
-- **Una sola validación de Auth por petición:** el proxy sigue haciendo `getUser()` para validar y refrescar. El layout protegido y `/ajustes` usan `getProxyValidatedSession()`, que llama a `getSession()` (lectura de la sesión ya emitida) en lugar de repetir `getUser()`. `/login` mantiene `getServerSession()` con `getUser()` porque es una ruta pública. En una carga completa de `/cuentas` medimos **1 llamada a `/auth/v1/user`** (solo el proxy), frente a las 2 anteriores.
-- **Consultas memoizadas y mínimas:** `createSupabaseServerClient()` y las lecturas de `src/lib/data/workspace.ts` están envueltas en `cache()` de React, de modo que el layout y la página comparten la misma consulta dentro de una petición. En la misma prueba, `/cuentas` hizo **1× portfolios, 1× portfolio_assets y 1× assets** (antes se repetían las dos primeras). Las consultas independientes de cada página se lanzan con `Promise.all`; las columnas se listan explícitamente en constantes. `getAnalyticsTradesForPortfolio()` selecciona solo siete campos para el motor y se omiten `imagen_url` (mapeada a `null`) y la relación de activos donde no se usan.
-- **Prueba local:** con un Supabase simulado que añade 800 ms a cada lectura REST, el skeleton apareció entre ~50 y ~110 ms desde el clic (con el estado activo ya cambiado) y el contenido llegó después de ~0,85–1,7 s. En móvil de 390 px, la barra inferior marcó «Activos» al instante y mostró el skeleton sin desbordamiento horizontal.
+- **Rutas privadas estáticas:** `src/app/(app)/layout.tsx` ya no lee cookies ni consulta Supabase; solo monta `WorkspaceShell`. Las seis páginas son wrappers estáticos con `metadata` que renderizan vistas cliente (`DashboardView`, `PortfoliosManager`, `AssetsManager`, `AnalyticsPageView`, `HistoryView`, `SettingsView`). El build las marca como `○ (Static)`: al navegar, Next no ejecuta Server Components con datos.
+- **Carga única en el navegador:** `WorkspaceProvider` comprueba la sesión local con el cliente de Supabase de navegador (`auth.getSession()`) y lanza en paralelo, con `Promise.all`, las lecturas de `portfolios`, `assets`, `portfolio_assets` y `trades` (todas las cuentas del usuario). Normaliza los numéricos, ordena y guarda todo en un único estado en memoria. La cuenta activa se elige con la prioridad `?cuenta=` → cookie `racha-cuenta` → primer portafolio. Solo se seleccionan las columnas que usa la app (sin `imagen_url`).
+- **Sin red al cambiar de pestaña:** las vistas leen `useWorkspace()`; no hay consultas por ruta. El selector de cuenta actualiza el estado en memoria, la cookie y `?cuenta=` con `history.replaceState` (sin `router.push` ni RSC). Los enlaces del menú y la barra inferior usan `prefetch={true}`, `/historial` se prebusca además de forma proactiva y `AppShell` mantiene el estado activo optimista (`pendingHref`) sincronizado con `usePathname()`.
+- **Mutaciones optimistas:** trades, cuentas, activos y el toggle `activo_en_simulacion` actualizan el estado en memoria antes de esperar a Supabase. Los IDs de trades y cuentas nuevas se generan en cliente (UUID); si la escritura falla se revierte la instantánea. Si la escritura tiene éxito, el provider llama a `refreshWorkspace()` en segundo plano. Un contador de mutaciones en vuelo y una revisión evitan que una lectura de revalidación vieja pise una actualización optimista más reciente.
+- **Cascadas locales:** eliminar una cuenta quita también sus vínculos y trades del estado; editar un activo actualiza su copia embebida en vínculos y trades; crear una cuenta la deja activa de inmediato. El borrado de un trade o cuenta se refleja antes de que termine el DELETE.
+- **`loading.tsx` como respaldo:** se conservan los skeletons oscuros de `WorkspaceLoading` en `(app)` y en las rutas principales para transiciones no prefetched; en el uso normal con prefetch no llegan a mostrarse porque el cambio de vista es inmediato.
+- **Prueba local (Chrome headless + Supabase simulado con 120 ms de lectura y 700 ms de escritura):** tras la carga inicial, navegar por `/cuentas`, `/activos`, `/analitica`, `/ajustes`, `/historial` y `/` produjo **0 peticiones al servidor de Next y 0 lecturas/escrituras REST**; las vistas se renderizaron en decenas de milisegundos hasta ~200 ms (incluido el cálculo del motor en Analítica), con el estado activo marcado al instante. Crear/editar/eliminar trade, crear/editar activo, crear/editar/eliminar cuenta y cambiar la simulación se vieron en pantalla antes de terminar el mock de 700 ms y persistieron tras la revalidación. Al recargar se reconstruyó el workspace y se respetó la cuenta activa guardada.
 
 ---
 
@@ -431,25 +433,28 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 │  │  ├─ globals.css            # Tailwind 4 + tokens, componentes visuales y diálogo
 │  │  ├─ login/page.tsx         # Acceso (público)
 │  │  ├─ (app)/
-│  │  │  ├─ layout.tsx          # Layout protegido + AppShell + QuickTradeProvider
-│  │  │  ├─ loading.tsx         # Skel. del panel (y loading.tsx por subruta)
-│  │  │  ├─ page.tsx            # Panel: simulador, salud, KPIs, recientes
-│  │  │  ├─ cuentas/page.tsx    # Wrapper server → PortfoliosManager
-│  │  │  ├─ historial/page.tsx  # Diario completo de la cuenta activa
-│  │  │  ├─ activos/page.tsx    # Carga server; UI editable en AssetsManager
-│  │  │  ├─ analitica/page.tsx  # Motor estadístico + AccountSwitcher + chips
-│  │  │  └─ ajustes/page.tsx    # Sesión, PWA y respaldo CSV
+│  │  │  ├─ layout.tsx          # Static: WorkspaceShell (cliente), sin datos server
+│  │  │  ├─ loading.tsx         # Skeletons de respaldo (y loading.tsx por subruta)
+│  │  │  ├─ page.tsx            # Wrapper estático → DashboardView
+│  │  │  ├─ cuentas/page.tsx    # Wrapper → PortfoliosManager (useWorkspace)
+│  │  │  ├─ historial/page.tsx  # Wrapper → HistoryView
+│  │  │  ├─ activos/page.tsx    # Wrapper → AssetsManager (useWorkspace)
+│  │  │  ├─ analitica/page.tsx  # Wrapper → AnalyticsPageView
+│  │  │  └─ ajustes/page.tsx    # Wrapper → SettingsView
 │  │  ├─ not-found.tsx
 │  │  └─ error.tsx
 │  ├─ components/
-│  │  ├─ analytics/             # AnalyticsView (server) + DailyCapitalChart (Recharts)
+│  │  ├─ analytics/             # AnalyticsPageView, AnalyticsView y DailyCapitalChart
 │  │  ├─ assets/AssetsManager.tsx # Tabla/tarjetas + diálogo alta/edición
 │  │  ├─ auth/                  # LoginForm, SignOutButton
 │  │  ├─ brand/Brand.tsx        # Marca Racha reutilizable
-│  │  ├─ dashboard/             # Gráfica Recharts, KPIs, tarjetas del panel
+│  │  ├─ dashboard/             # DashboardView + gráficas, KPIs y tarjetas del panel
 │  │  ├─ export/ExportCsvCard.tsx
+│  │  ├─ history/HistoryView.tsx
 │  │  ├─ layout/                # AppShell (5 accesos), UserAvatar
 │  │  ├─ portfolios/PortfoliosManager.tsx  # CRUD de cuentas y vínculos
+│  │  ├─ providers/             # WorkspaceProvider (estado cliente) + WorkspaceShell
+│  │  ├─ settings/SettingsView.tsx
 │  │  ├─ simulation/SimulationAssetChips.tsx
 │  │  ├─ trades/                # QuickTradeProvider, TradeFormDialog, QuickTradeControls
 │  │  ├─ pwa/                   # Registro SW, listening de instalación, tarjeta
@@ -457,7 +462,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 │  ├─ lib/
 │  │  ├─ auth/redirect.ts       # Sanitizado de next + traducción de errores
 │  │  ├─ csvExport.ts           # CSV puro: escape, BOM, nombres de archivo
-│  │  ├─ data/workspace.ts      # Consultas cacheadas por petición + columnas mínimas
+│  │  ├─ data/workspace.ts      # Lecturas server heredadas (ya no se usan en rutas privadas)
 │  │  ├─ portfolio/active.ts    # Cookie cliente y elección de cuenta activa
 │  │  ├─ portfolio/active.server.ts
 │  │  ├─ pwa/install.ts
@@ -489,7 +494,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 - `npm run typecheck` ✅
 - `npm run build` ✅ (Next.js 16.5.3; incluye `/`, `/cuentas`, `/activos`, `/analitica`, `/historial`, `/ajustes` y `/login`)
 - `npm test` ✅ — **27 pruebas**: 23 del motor (fechas Bogotá/bisiesto, 0 trades, edge, interés compuesto, salud estática/trailing, límites y márgenes, desgloses con relleno de huecos, rachas reales vs. teóricas, día siguiente y salidas finitas) y 4 del CSV (BOM/CRLF/cabeceras, escape de comillas y `;`, neutralización de fórmulas, nombres de archivo).
-- **Rendimiento de navegación (Chrome headless + Supabase simulado con 800 ms de latencia REST):** los skeletons aparecieron entre 54 y 112 ms tras el clic con el acceso ya marcado como activo; el prefetch cubrió los cuatro destinos del menú; una carga completa de `/cuentas` hizo solo 1 llamada a `/auth/v1/user` y 1 consulta REST a cada una de `portfolios`, `portfolio_assets` y `assets`; la barra móvil marcó «Activos» al instante con skeleton y sin overflow. Los únicos errores de consola de la prueba fueron peticiones de prefetch abortadas deliberadamente por el test para poder observar el estado de carga.
+- **WorkspaceProvider y navegación cliente (Chrome headless + Supabase simulado con 120 ms por lectura y 700 ms por escritura):** las seis rutas privadas se generaron como `○ (Static)`. Tras la carga inicial, las navegaciones cliente no produjeron ninguna petición al servidor de Next ni lecturas/escrituras REST; el estado activo cambió al instante y las vistas tardaron entre ~30 y ~200 ms en pintar (incluido el motor de Analítica). Las peticiones de mutación optimista de trade, activo, cuenta y simulación se reflejaron en pantalla antes de los 700 ms del mock y persistieron tras la revalidación; una recarga completa reconstruyó el workspace desde la sesión/cookie. 0 errores y advertencias de runtime en la corrida final.
 - SQL probado con **PostgreSQL en memoria (PGlite)** y stubs de `auth`/`storage`:
   - esquema Fase 1: seed, trigger, RLS entre dos usuarios, Storage por carpeta, idempotencia;
   - Fase 2: `authenticated` inserta/actualiza activos y usa la secuencia, `DELETE` bloqueado, constraints de símbolo/R:R/desplazamiento activas, aislamiento de portfolios/trades intacto;
@@ -506,7 +511,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ### Fase 3 (Chrome headless contra Supabase local simulado, fixture temporal fuera del repo)
 
-- **Registro rápido:** alta de UK100 con fecha automática de hoy y `+0,5R`; segundo trade XAUUSD con fecha automática de mañana visible, editada manualmente a hoy y resultado `−1R`; siguiente enlace `Automática:` restaura la fecha; botones verde/rojo y campo libre; etiquetas y notas persisten; toast y `router.refresh()` actualizan KPIs, salud y curva.
+- **Registro rápido:** alta de UK100 con fecha automática de hoy y `+0,5R`; segundo trade XAUUSD con fecha automática de mañana visible, editada manualmente a hoy y resultado `−1R`; siguiente enlace `Automática:` restaura la fecha; botones verde/rojo y campo libre; etiquetas y notas persisten; toast y estado en memoria actualizan KPIs, salud y curva.
 - **Editar y borrar:** edición desde «Últimas operaciones» (`+1,25R`, etiqueta `Spread/Noticia`), borrado con confirmación cancelada y luego aceptada; edición desde `/historial` y estado vacío tras borrar. Se verificó que borrar recalcula el R acumulado y la salud.
 - **Simulador en vivo:** en `/`, apagar XAUUSD hace desaparecer su pérdida de KPIs y salud (DD diario vuelve a 0) y volver a encenderlo restaura `−0,50 R` y `0,50%`; la curva se mantiene. En `/analitica`, excluir XAUUSD pasa las operaciones de 12 a 9 y volver a incluirlo restaura 12.
 - **Línea de drawdown total:** en modo USD con límite trailing del 8 % se pinta una línea de referencia roja (`#ff8b7b`, punteada) en `$4.738,83` con leyenda; en modo R desaparece. El tick/leyenda incluye el umbral.
@@ -526,6 +531,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 - Para cambios de esquema, añade un archivo SQL nuevo o actualiza `schema_supabase.sql` manteniéndolo idempotente y documenta las políticas.
 - Si cambias las rutas o estrategias del service worker, incrementa `VERSION` en `public/sw.js`.
 - La Fase 3 mantiene las escrituras en el cliente con RLS (sin `service_role`). Las mutaciones de cuenta que tocan `portfolios` y `portfolio_assets` no son una transacción SQL: si falla la sincronización de vínculos, la UI avisa y pide reintentar; el alta intenta revertir el portafolio creado. Para una garantía atómica habría que mover esa operación a una función RPC.
+- En la Fase 4 el workspace completo vive en memoria del navegador y se lee con la clave pública + la sesión del usuario: **RLS sigue siendo la frontera de seguridad**. Los datos no se persisten en `localStorage` ni en otro almacén del cliente; se descartan al cerrar sesión o recargar. No hay Realtime: si otro dispositivo cambia datos, se verán al recargar o al llamar a `refreshWorkspace()` tras una mutación.
 - La próxima fase natural: subida de capturas a `trade-images`, filtros y búsqueda del diario, importación CSV, etiquetas personalizadas y tamaño de posición con las reglas de cada cuenta.
 
 ---
