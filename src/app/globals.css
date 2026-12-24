@@ -1,0 +1,398 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-void: #050806;
+  --color-ink: #f2f6f2;
+  --color-mist: #9bada2;
+  --color-dim: #6d7f74;
+  --color-faint: #425047;
+  --color-line: #18231d;
+  --color-line-strong: #263a2e;
+  --color-surface: #0a100d;
+  --color-raised: #0e1612;
+  --color-mint: #84efb3;
+  --color-mint-bright: #aaf8cc;
+  --color-mint-deep: #0f2a1d;
+  --color-gold: #f1ce87;
+  --color-coral: #ff8b7b;
+  --color-sky: #8fc8f2;
+}
+
+:root {
+  color-scheme: dark;
+  --page-gutter: clamp(1.125rem, 4vw, 2.75rem);
+}
+
+* {
+  border-color: var(--color-line);
+}
+
+html {
+  background: var(--color-void);
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+  text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100dvh;
+  background: var(--color-void);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01" on, "cv11" on;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overscroll-behavior-y: none;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-mint) 30%, transparent);
+  color: #ffffff;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #263a2e transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 3px;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--color-ink);
+  -webkit-box-shadow: 0 0 0 1000px #0d1611 inset;
+  caret-color: var(--color-mint);
+  transition: background-color 9999s ease-out 0s;
+}
+
+/* Superficie base de las tarjetas: un filo de luz muy sutil y profundidad. */
+.surface-card {
+  position: relative;
+  border: 1px solid var(--color-line);
+  border-radius: 24px;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.028) 0%, rgb(255 255 255 / 0) 36%),
+    var(--color-surface);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.025),
+    0 24px 48px -32px rgb(0 0 0 / 0.85);
+}
+
+.surface-inset {
+  border: 1px solid var(--color-line);
+  border-radius: 18px;
+  background: #080d0a;
+}
+
+.hairline-top {
+  background: linear-gradient(90deg, transparent, rgb(132 239 179 / 0.28), transparent);
+  height: 1px;
+}
+
+/* Fondo general de la app: aurora contenida + rejilla editorial. */
+.app-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 75% at 88% -12%, rgb(41 110 76 / 0.24), transparent 56%),
+    radial-gradient(90% 60% at 4% 102%, rgb(28 60 46 / 0.2), transparent 62%),
+    var(--color-void);
+}
+
+.app-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.42;
+  background-image:
+    linear-gradient(rgb(130 160 142 / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(130 160 142 / 0.045) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(80% 70% at 50% 0%, black, transparent 76%);
+}
+
+.app-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.07;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+  mix-blend-mode: soft-light;
+}
+
+/* Fondo del acceso: composición propia para escritorio, sin ruido en móvil. */
+.login-canvas {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(65% 60% at 88% 16%, rgb(52 130 91 / 0.2), transparent 60%),
+    radial-gradient(50% 50% at 2% 100%, rgb(40 84 63 / 0.2), transparent 64%),
+    var(--color-void);
+}
+
+.login-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.5;
+  background-image:
+    linear-gradient(rgb(130 160 142 / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(130 160 142 / 0.05) 1px, transparent 1px);
+  background-size: 58px 58px;
+  mask-image: linear-gradient(110deg, black, transparent 68%);
+}
+
+.login-canvas::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  width: 32rem;
+  height: 32rem;
+  left: -12rem;
+  top: 30%;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgb(132 239 179 / 0.09), transparent 64%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.login-story-grid {
+  background-image:
+    linear-gradient(var(--color-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse at center, black 22%, transparent 76%);
+  opacity: 0.5;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+/* Campos de formulario reutilizables en futuras pantallas. */
+.field {
+  width: 100%;
+  min-height: 3.25rem;
+  border-radius: 14px;
+  border: 1px solid var(--color-line-strong);
+  background: #080d0a;
+  color: var(--color-ink);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  outline: none;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.field::placeholder {
+  color: #57685d;
+}
+
+.field:hover {
+  border-color: #31483b;
+}
+
+.field:focus {
+  border-color: color-mix(in srgb, var(--color-mint) 62%, #33463b);
+  background: #0a120e;
+  box-shadow: 0 0 0 4px rgb(132 239 179 / 0.09);
+  outline: none;
+}
+
+.field[aria-invalid="true"] {
+  border-color: rgb(255 139 123 / 0.55);
+  box-shadow: 0 0 0 4px rgb(255 139 123 / 0.07);
+}
+
+.asset-dialog {
+  color-scheme: dark;
+}
+
+.asset-dialog::backdrop {
+  background: rgb(2 5 3 / 0.78);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  min-height: 3.25rem;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: linear-gradient(180deg, #a4f7c7 0%, #7de9ad 100%);
+  color: #052012;
+  font-weight: 750;
+  font-size: 0.9375rem;
+  letter-spacing: -0.01em;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    0 12px 28px -14px rgb(102 232 161 / 0.55);
+  transition:
+    transform 160ms ease,
+    filter 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    0 16px 34px -14px rgb(102 232 161 / 0.65);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.995);
+}
+
+.btn-primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  filter: saturate(0.55);
+  box-shadow: none;
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+  background: rgb(255 255 255 / 0.02);
+  color: var(--color-mist);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  transition:
+    border-color 160ms ease,
+    color 160ms ease,
+    background-color 160ms ease;
+}
+
+.btn-ghost:hover {
+  border-color: var(--color-line-strong);
+  background: rgb(255 255 255 / 0.045);
+  color: var(--color-ink);
+}
+
+.mobile-nav {
+  padding-bottom: max(0.55rem, env(safe-area-inset-bottom));
+  background: rgb(7 11 9 / 0.88);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.rise {
+  animation: rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rise-late {
+  animation: rise 640ms 100ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rise-later {
+  animation: rise 720ms 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.pulse-soft {
+  animation: pulse-soft 2.6s ease-in-out infinite;
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-slow {
+  animation: spin-slow 1.4s linear infinite;
+}
+
+/* Recharts: quitar el outline que aparece al enfocar el SVG. */
+.recharts-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .rise,
+  .rise-late,
+  .rise-later {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
